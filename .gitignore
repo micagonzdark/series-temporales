@@ -156,3 +156,6 @@ cython_debug/
 __marimo__/
 assets/demo.gif
 outputs/
+
+# notas personales (no subir al repo)
+notas_clases.md
