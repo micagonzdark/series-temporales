@@ -1,31 +1,31 @@
-# series temporales: mercado argentino como señal
+# Series temporales: mercado argentino como señal
 
-proyecto para la materia de procesamiento de señales.
+Proyecto para la materia de procesamiento de señales.
 
-usamos precios del mercado argentino (Merval, YPF, Galicia) como señales de tiempo discreto
+Usamos precios del mercado argentino (Merval, YPF, Galicia) como señales de tiempo discreto
 y aplicamos tecnicas de DSP para separar la tendencia de fondo del ruido de corto plazo.
 
-la idea es que un precio financiero no es muy diferente a cualquier otra señal ruidosa:
+La idea es que un precio financiero no es muy diferente a cualquier otra señal ruidosa:
 tiene una componente de baja frecuencia (la tendencia) y una de alta frecuencia (el ruido),
 y podemos usar filtros para separarlas.
 
 ---
 
-## de donde viene este proyecto
+## De donde viene este proyecto
 
-originalmente era un screener fintech con dashboard interactivo.
-lo reutilizamos para esta materia enfocando el analisis en:
+Originalmente era un screener fintech con dashboard interactivo.
+Lo reutilizamos para esta materia enfocando el analisis en:
 
-- series de tiempo reales con datos de libre acceso (Yahoo Finance)
-- filtrado con Savitzky-Golay (filtro de suavizado polinomial local)
-- calculo de SNR (Signal-to-Noise Ratio) para cuantificar el ruido de cada activo
-- deteccion de anomalias estadisticas en la serie (movimientos bruscos > 2.5 sigma)
+- Series de tiempo reales con datos de libre acceso (Yahoo Finance)
+- Filtrado con Savitzky-Golay (filtro de suavizado polinomial local)
+- Calculo de SNR (Signal-to-Noise Ratio) para cuantificar el ruido de cada activo
+- Deteccion de anomalias estadisticas en la serie (movimientos bruscos > 2.5 sigma)
 
-el dashboard quedo como herramienta de visualizacion, pero el foco esta en el analisis.
+El dashboard quedo como herramienta de visualizacion, pero el foco esta en el analisis.
 
 ---
 
-## estructura del proyecto
+## Estructura del proyecto
 
 ```
 series-temporales/
@@ -43,7 +43,7 @@ series-temporales/
 
 ---
 
-## pipeline de datos
+## Pipeline de datos
 
 ```
 Yahoo Finance (yfinance)
@@ -69,9 +69,9 @@ Yahoo Finance (yfinance)
 
 ---
 
-## como correrlo
+## Como correrlo
 
-**1. instalar dependencias**
+**1. Instalar dependencias**
 
 ```bash
 python -m venv .venv
@@ -81,15 +81,15 @@ python -m venv .venv
 pip install -r requirements.txt
 ```
 
-**2. bajar los datos** (tarda un par de minutos)
+**2. Bajar los datos** (tarda un par de minutos)
 
 ```bash
 python fetch_data.py
 ```
 
-genera `merval_data.db` con los ultimos 3 años de datos.
+Genera `merval_data.db` con los ultimos 3 años de datos.
 
-**3. abrir el dashboard**
+**3. Abrir el dashboard**
 
 ```bash
 python -m marimo edit dashboard.py
@@ -97,21 +97,21 @@ python -m marimo edit dashboard.py
 
 ---
 
-## la parte de señales
+## La parte de señales
 
 ### `src/signals.py`
 
 **`apply_savgol(series, window_length=31, polyorder=3)`**
 
-aplica un filtro Savitzky-Golay a la serie de precios.
-el filtro ajusta polinomios locales de grado `polyorder` en ventanas de `window_length` puntos.
-es mejor que un promedio movil simple porque preserva mejor la forma de los picos.
+Aplica un filtro Savitzky-Golay a la serie de precios.
+El filtro ajusta polinomios locales de grado `polyorder` en ventanas de `window_length` puntos.
+Es mejor que un promedio movil simple porque preserva mejor la forma de los picos.
 
-la salida es la "señal de fondo" o tendencia suavizada.
+La salida es la "señal de fondo" o tendencia suavizada.
 
 **`calculate_snr(series, window_length=31, polyorder=3)`**
 
-calcula el SNR de la serie:
+Calcula el SNR de la serie:
 
 ```
 señal = apply_savgol(serie)
@@ -126,7 +126,7 @@ SNR bajo → la serie es muy ruidosa, mucho movimiento sin direccion definida
 
 **`process_market_indicators(df, window_len=31)`**
 
-para un DataFrame con columna `Close` calcula:
+Para un DataFrame con columna `Close` calcula:
 - `Return`: retorno diario
 - `Rolling_Std`: desviacion estandar movil de 14 dias (volatilidad)
 - `Is_Anomaly`: True si el retorno supera 2.5 sigmas de la ventana movil
@@ -134,51 +134,51 @@ para un DataFrame con columna `Close` calcula:
 
 **`match_historical_events(df, event_catalog, tolerance_days=4)`**
 
-cruza cada fecha de la serie con el catalogo de eventos politicos/economicos.
-usa `join_asof` de Polars para hacer el match por proximidad temporal.
+Cruza cada fecha de la serie con el catalogo de eventos politicos/economicos.
+Usa `join_asof` de Polars para hacer el match por proximidad temporal.
 
 **`calculate_ccl_indicators(df)`**
 
-calcula el tipo de cambio CCL (Contado con Liquidacion) implicito:
+Calcula el tipo de cambio CCL (Contado con Liquidacion) implicito:
 
 ```
 CCL    = (GGAL en pesos × 10) / GGAL en dolares
 brecha = (CCL / tipo oficial − 1) × 100
 ```
 
-el 10 es porque cada ADR representa 10 acciones locales.
+El 10 es porque cada ADR representa 10 acciones locales.
 
 ---
 
-## activos
+## Activos
 
-| ticker | que es |
+| Ticker | Que es |
 |--------|--------|
-| `^MERV` | indice Merval |
+| `^MERV` | Indice Merval |
 | `YPF` | YPF en dolares (NYSE) |
 | `GGAL` | Galicia en dolares (NYSE) |
 | `GGAL.BA` | Galicia en pesos (BYMA) |
-| `ARS=X` | tipo de cambio oficial USD/ARS |
+| `ARS=X` | Tipo de cambio oficial USD/ARS |
 
 `GGAL` y `GGAL.BA` se usan juntos para calcular el CCL.
 
 ---
 
-## dependencias principales
+## Dependencias principales
 
-| libreria | para que se usa |
+| Libreria | Para que se usa |
 |----------|-----------------|
-| `polars` | dataframes, pipeline de datos |
-| `duckdb` | base de datos local analitica |
-| `yfinance` | descarga de precios historicos |
-| `scipy` | implementacion del filtro Savitzky-Golay |
-| `plotly` | graficos interactivos |
-| `marimo` | notebook reactivo para el dashboard |
-| `numpy` | operaciones numericas |
+| `polars` | Dataframes, pipeline de datos |
+| `duckdb` | Base de datos local analitica |
+| `yfinance` | Descarga de precios historicos |
+| `scipy` | Implementacion del filtro Savitzky-Golay |
+| `plotly` | Graficos interactivos |
+| `marimo` | Notebook reactivo para el dashboard |
+| `numpy` | Operaciones numericas |
 
 ---
 
-## correr los tests
+## Correr los tests
 
 ```bash
 python -m pytest tests/ -v
@@ -186,7 +186,7 @@ python -m pytest tests/ -v
 
 ---
 
-## ver sin instalar nada
+## Ver sin instalar nada
 
-el dashboard esta exportado como HTML estatico en `docs/index.html`.
-abri ese archivo en el navegador para ver los resultados sin correr nada.
+El dashboard esta exportado como HTML estatico en `docs/index.html`.
+Abri ese archivo en el navegador para ver los resultados sin correr nada.
