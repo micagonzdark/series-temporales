@@ -1,3 +1,10 @@
+"""
+fetch_data.py - punto de entrada para bajar los datos.
+
+corre esto una vez antes de abrir el dashboard.
+tarda un par de minutos dependiendo de la conexion.
+"""
+
 import logging
 from src.config import TICKERS
 from src.data_ingestion import fetch_market_data, clean_market_data, save_to_duckdb
@@ -5,27 +12,21 @@ from src.data_ingestion import fetch_market_data, clean_market_data, save_to_duc
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
 logger = logging.getLogger(__name__)
 
+
 def main():
-    """
-    Main entry point for data ingestion.
-    """
     try:
-        logger.info("Starting market data ingestion...")
-        
-        # 1. Fetch
+        logger.info("arrancando ingesta de datos...")
+
         raw_df = fetch_market_data(TICKERS, period="3y")
-        
-        # 2. Clean
         clean_df = clean_market_data(raw_df)
-        
-        # 3. Save
         save_to_duckdb(clean_df, "merval_data.db")
-        
-        logger.info("Ingestion completed successfully.")
-        
+
+        logger.info("listo.")
+
     except Exception as e:
-        logger.error(f"Failed to ingest data: {e}")
+        logger.error(f"fallo la ingesta: {e}")
         exit(1)
+
 
 if __name__ == "__main__":
     main()

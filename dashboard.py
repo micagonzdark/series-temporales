@@ -11,13 +11,12 @@ def _():
     import duckdb
     import plotly.graph_objects as go
     from plotly.subplots import make_subplots
-    
-    # Import modular logic
+
     from src.config import EVENT_CATALOG, DSP_WINDOW_LENGTH
-    from src.processing import (
-        calculate_snr, 
-        process_market_indicators, 
-        match_historical_events, 
+    from src.signals import calculate_snr
+    from src.analysis import (
+        process_market_indicators,
+        match_historical_events,
         calculate_ccl_indicators
     )
 
@@ -38,46 +37,43 @@ def _():
 
 @app.cell
 def _(calculate_ccl_indicators, calculate_snr, duckdb, pl):
-    # Data Connection
+    # levantamos la base y filtramos los tickers que se usan solo para calcular el CCL
     con = duckdb.connect("merval_data.db", read_only=True)
     df = con.execute("SELECT * FROM merval_prices").pl()
 
-    # Available tickers (excluding helper tickers for CCL)
-    tickers = [t for t in df["Ticker"].unique().to_list() if t != "GGAL.BA" and t != "ARS=X"]
+    tickers = [t for t in df["Ticker"].unique().to_list() if t not in ("GGAL.BA", "ARS=X")]
 
-    # --- CCL & Brecha ---
     df_ccl = calculate_ccl_indicators(df)
 
-    # --- Market SNR Analysis ---
+    # calculamos el SNR para cada activo principal
     snrs = {}
     for t_name in ["^MERV", "YPF", "GGAL"]:
         s_price = df.filter(pl.col("Ticker") == t_name)["Close"].to_numpy()
         snrs[t_name] = calculate_snr(s_price)
     snrs["CCL"] = calculate_snr(df_ccl["CCL_Price"].to_numpy())
-    
+
     snr_table = pl.DataFrame({
-        "Asset": list(snrs.keys()),
-        "SNR Ratio": [round(v, 2) for v in snrs.values()]
-    }).sort("SNR Ratio")
+        "Activo": list(snrs.keys()),
+        "SNR": [round(v, 2) for v in snrs.values()]
+    }).sort("SNR")
 
     return df, df_ccl, snr_table, tickers
 
 
 @app.cell
 def _(EVENT_CATALOG, mo, tickers):
-    # Interactivity
     ticker_dropdown = mo.ui.dropdown(
         options=tickers,
         value="^MERV" if "^MERV" in tickers else tickers[0],
-        label="Select Asset Strategy: "
+        label="Activo:"
     )
-    theme_switch = mo.ui.switch(label="Dark Mode", value=False)
-    trend_switch = mo.ui.switch(label="Show Denoised Trend (Savitzky-Golay DSP)", value=True)
+    theme_switch = mo.ui.switch(label="Modo oscuro", value=False)
+    trend_switch = mo.ui.switch(label="Mostrar tendencia suavizada (Savitzky-Golay)", value=True)
 
     event_multiselect = mo.ui.multiselect(
         options={ev["title"]: ev for ev in EVENT_CATALOG},
         value=[ev["title"] for ev in EVENT_CATALOG],
-        label="Overlay Events Filter:"
+        label="Eventos a mostrar:"
     )
 
     return event_multiselect, theme_switch, ticker_dropdown, trend_switch
@@ -95,12 +91,12 @@ def _(
 ):
     selected_ticker = ticker_dropdown.value
 
-    # 1. Filter and process basic indicators (Returns, Vol, DSP)
+    # procesamos la serie del activo seleccionado: retornos, volatilidad, filtro DSP
     df_filtered = df.filter(pl.col("Ticker") == selected_ticker)
     df_calc = process_market_indicators(df_filtered, window_len=DSP_WINDOW_LENGTH)
 
-    # 2. Optimized Event Matching (Join_asof)
-    active_events = event_multiselect.value  # list of event dicts
+    # cruzamos con el catalogo de eventos usando join_asof
+    active_events = event_multiselect.value
     df_calc = match_historical_events(df_calc, active_events)
 
     return df_calc, selected_ticker
@@ -117,62 +113,67 @@ def _(
     theme_switch,
     trend_switch,
 ):
-    # Two Subplots: 1 for Ticker/Anomalies, 1 for Dólar CCL & Brecha
     fig = make_subplots(
-        rows=2, cols=1, 
-        shared_xaxes=True, 
+        rows=2, cols=1,
+        shared_xaxes=True,
         vertical_spacing=0.1,
         row_heights=[0.6, 0.4],
-        subplot_titles=(f"Price and Volatility Anomalies: {selected_ticker}", "Dólar CCL vs Official & Brecha (%)"),
+        subplot_titles=(
+            f"Precio y anomalias: {selected_ticker}",
+            "Dolar CCL vs Oficial y Brecha (%)"
+        ),
         specs=[[{"secondary_y": False}], [{"secondary_y": True}]]
     )
 
-    # --- TOP CHART: TICKER PRICE ---
+    # precio original
     fig.add_trace(go.Scatter(
-        x=df_calc["Date"], y=df_calc["Close"], mode='lines', name='Raw Close Price', 
+        x=df_calc["Date"], y=df_calc["Close"], mode='lines', name='Precio original',
         line=dict(color='rgba(31, 119, 180, 0.5)', width=1)
     ), row=1, col=1)
 
+    # tendencia suavizada (señal filtrada)
     if trend_switch.value and "Smoothed_Trend" in df_calc.columns:
         fig.add_trace(go.Scatter(
-            x=df_calc["Date"], y=df_calc["Smoothed_Trend"], mode='lines', name='Denoised Trend (DSP)',
+            x=df_calc["Date"], y=df_calc["Smoothed_Trend"], mode='lines', name='Tendencia (DSP)',
             line=dict(color='magenta', width=3)
         ), row=1, col=1)
 
-    # Anomalies
+    # anomalias: puntos donde el retorno supero 2.5 sigmas
     anomalies = df_calc.filter(pl.col("Is_Anomaly") == True)
-    
-    for color, symbol, name, direction in [('green', 'triangle-up', 'Positive Anomaly', 1), 
-                                          ('red', 'triangle-down', 'Negative Anomaly', -1)]:
+
+    for color, symbol, name, direction in [
+        ('green', 'triangle-up', 'Anomalia positiva', 1),
+        ('red', 'triangle-down', 'Anomalia negativa', -1)
+    ]:
         subset = anomalies.filter((pl.col("Return") * direction) > 0)
         if len(subset) > 0:
             fig.add_trace(go.Scatter(
                 x=subset["Date"], y=subset["Close"], mode='markers', name=name,
                 marker=dict(color=color, size=12, symbol=symbol, line=dict(width=1, color='black')),
-                hovertemplate="Date: %{x}<br>Price: %{y:.2f}<extra></extra>"
+                hovertemplate="Fecha: %{x}<br>Precio: %{y:.2f}<extra></extra>"
             ), row=1, col=1)
 
-    # --- HISTORICAL EVENTS ---
+    # eventos historicos marcados en el grafico
     matched_events = df_calc.filter(pl.col("Headline") != "Unknown Anomaly Event")
     if len(matched_events) > 0:
         fig.add_trace(go.Scatter(
-            x=matched_events["Date"], y=matched_events["Close"], mode='markers', name='Event Map',
+            x=matched_events["Date"], y=matched_events["Close"], mode='markers', name='Evento',
             marker=dict(color='gray', size=6, symbol='circle-open'),
-            customdata=matched_events["Headline"], 
-            hovertemplate="Date: %{x}<br>Event: %{customdata}<extra></extra>"
+            customdata=matched_events["Headline"],
+            hovertemplate="Fecha: %{x}<br>Evento: %{customdata}<extra></extra>"
         ), row=1, col=1)
 
-    # --- BOTTOM CHART: FX & BRECHA ---
+    # panel inferior: CCL y brecha
     fig.add_trace(go.Scatter(
-        x=df_ccl["Date"], y=df_ccl["CCL_Price"], mode='lines', name='Dólar CCL', line=dict(color='orange')
+        x=df_ccl["Date"], y=df_ccl["CCL_Price"], mode='lines', name='Dolar CCL', line=dict(color='orange')
     ), row=2, col=1, secondary_y=False)
 
     fig.add_trace(go.Scatter(
-        x=df_ccl["Date"], y=df_ccl["ARS_X_Close"], mode='lines', name='Official USD', line=dict(color='green')
+        x=df_ccl["Date"], y=df_ccl["ARS_X_Close"], mode='lines', name='Dolar oficial', line=dict(color='green')
     ), row=2, col=1, secondary_y=False)
 
     fig.add_trace(go.Scatter(
-        x=df_ccl["Date"], y=df_ccl["Brecha_Pct"], mode='lines', 
+        x=df_ccl["Date"], y=df_ccl["Brecha_Pct"], mode='lines',
         name='Brecha (%)', fill='tozeroy', line=dict(color='rgba(128, 128, 128, 0.3)')
     ), row=2, col=1, secondary_y=True)
 
@@ -198,15 +199,15 @@ def _(
     trend_switch,
 ):
     mo.vstack([
-        mo.md("# Argentine Macro & Volatility Dashboard 🇦🇷"),
-        mo.md("Analyze structural market shifts and political noise using Modern Data Stack (Polars, DuckDB)."),
+        mo.md("# Dashboard: Merval y analisis de señales"),
+        mo.md("Visualizacion interactiva de series de precios, anomalias estadisticas y eventos macroeconomicos."),
         mo.hstack([ticker_dropdown, theme_switch, trend_switch], align="center", gap=2),
-        mo.md("#### Contextual Event Filters"),
+        mo.md("#### Filtrar eventos"),
         event_multiselect,
         mo.ui.plotly(fig),
-        mo.md("### Argentina Noise Factor (Signal-to-Noise Ratio)"),
+        mo.md("### Signal-to-Noise Ratio por activo"),
         mo.ui.table(snr_table, selection=None),
-        mo.md("### Flagged Anomaly Events Log"),
+        mo.md("### Anomalias detectadas"),
         mo.ui.table(
             matched_events.select(["Date", "Close", "Return", "Headline", "Category"]),
             selection=None
